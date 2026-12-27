@@ -157,6 +157,26 @@ extern "C" {
     fn CGWindowListCreateDescriptionFromArray(windowArray: CFArrayRef) -> CFArrayRef;
 }
 
+#[cfg(test)]
+thread_local! {
+    static THREAD_FULL_WINDOW_LIST_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static THREAD_DESCRIBE_WINDOW_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reset_thread_ipc_counters_for_test() {
+    THREAD_FULL_WINDOW_LIST_CALLS.with(|c| c.set(0));
+    THREAD_DESCRIBE_WINDOW_CALLS.with(|c| c.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn thread_ipc_counters_for_test() -> (usize, usize) {
+    (
+        THREAD_FULL_WINDOW_LIST_CALLS.with(|c| c.get()),
+        THREAD_DESCRIBE_WINDOW_CALLS.with(|c| c.get()),
+    )
+}
+
 /// Parse the list `raw`, a +1 reference.
 fn parse_list(raw: CFArrayRef) -> Option<Vec<WindowDescription>> {
     if raw.is_null() {
@@ -170,6 +190,8 @@ fn parse_list(raw: CFArrayRef) -> Option<Vec<WindowDescription>> {
 /// does not answer. The list of all windows does not follow a raise (#3471);
 /// the one of on-screen windows does.
 fn read_list(on_screen_only: bool) -> Option<Vec<WindowDescription>> {
+    #[cfg(test)]
+    THREAD_FULL_WINDOW_LIST_CALLS.with(|c| c.set(c.get() + 1));
     let on_screen = if on_screen_only {
         kCGWindowListOptionOnScreenOnly
     } else {
@@ -183,6 +205,8 @@ fn read_list(on_screen_only: bool) -> Option<Vec<WindowDescription>> {
 /// answers for every live window: off screen, minimized, on another Space or
 /// covered alike.
 fn read_ids(ids: impl IntoIterator<Item = u32>) -> Option<Vec<WindowDescription>> {
+    #[cfg(test)]
+    THREAD_DESCRIBE_WINDOW_CALLS.with(|c| c.set(c.get() + 1));
     // A CGWindowID array holds the ids themselves, not CFNumbers.
     let mut ids: Vec<*const c_void> = ids
         .into_iter()

@@ -55,6 +55,10 @@ pub(crate) fn register_all_with_overlay_reason(
         host_bundle_id,
     ));
     registry.set_observations(state.snapshots.clone());
+    // Snapshot running PIDs directly from `proc_listallpids` so `launch_app`
+    // ownership tracking skips `list_apps` (and its `CGWindowListCopyWindowInfo`
+    // and installed-bundle scans). Fails closed (`None`) when empty.
+    registry.set_running_pids_resolver(Arc::new(crate::apps::running_pids_snapshot));
     cursor_overlay::tools::bind_sessions(registry, state.cursor_registry.clone());
     if cua_driver_core::tool::current_dispatch_runtime_scope().is_some() {
         let bindings = state.capture_bindings.clone();
@@ -318,5 +322,55 @@ mod recording_start_guard_tests {
         assert!(ok.is_ok(), "anonymous start must never be gated");
         assert!(rec.current_state().enabled);
         let _ = rec.stop(StopBy::Anyone);
+    }
+}
+
+#[cfg(test)]
+mod running_pids_resolver_tests {
+    use cua_driver_core::protocol::ToolResult;
+    use cua_driver_core::tool::{Tool, ToolDef};
+    use serde_json::json;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn macos_registry_snapshot_running_pids_bypasses_list_apps() {
+        struct CountingListApps {
+            calls: Arc<AtomicUsize>,
+            def: ToolDef,
+        }
+
+        #[async_trait::async_trait]
+        impl Tool for CountingListApps {
+            fn def(&self) -> &ToolDef {
+                &self.def
+            }
+            async fn invoke(&self, _args: serde_json::Value) -> ToolResult {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                ToolResult::error("list_apps must not be called by snapshot_running_pids")
+            }
+        }
+
+        let mut registry = crate::register_tools();
+        let list_apps_calls = Arc::new(AtomicUsize::new(0));
+        registry.register(Box::new(CountingListApps {
+            calls: list_apps_calls.clone(),
+            def: ToolDef {
+                name: "list_apps".to_owned(),
+                description: "test".to_owned(),
+                input_schema: json!({"type": "object"}),
+                read_only: true,
+                destructive: false,
+                idempotent: true,
+                open_world: false,
+            },
+        }));
+
+        let snapshot = registry
+            .snapshot_running_pids()
+            .await
+            .expect("macOS running_pids_resolver should return kernel PIDs");
+        assert!(snapshot.contains(&(std::process::id() as i64)));
+        assert_eq!(list_apps_calls.load(Ordering::SeqCst), 0);
     }
 }
