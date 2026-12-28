@@ -108,9 +108,7 @@ pub async fn hash_files(cache: &Path, paths: &[PathBuf]) -> Result<Vec<(String, 
     if let Some(d) = cache.parent() {
         std::fs::create_dir_all(d)?;
     }
-    let tmp = cache.with_extension("tmp");
-    std::fs::write(&tmp, serde_json::to_vec(&c)?)?;
-    std::fs::rename(&tmp, cache)?;
+    crate::store::write_private(cache, &serde_json::to_vec(&c)?)?;
     Ok(out
         .into_iter()
         .map(|o| o.expect("every file hashed"))
@@ -120,6 +118,27 @@ pub async fn hash_files(cache: &Path, paths: &[PathBuf]) -> Result<Vec<(String, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Exports at once share the cache file: none fails over it, and what is
+    /// left is a whole cache.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+    async fn exports_at_once_share_the_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache.json");
+        for round in 0..20 {
+            let mut tasks = Vec::new();
+            for i in 0..16 {
+                let p = dir.path().join(format!("f{round}-{i}"));
+                std::fs::write(&p, format!("{round} {i}")).unwrap();
+                let cache = cache.clone();
+                tasks.push(tokio::spawn(async move { hash_files(&cache, &[p]).await }));
+            }
+            for t in tasks {
+                t.await.unwrap().unwrap();
+            }
+            serde_json::from_slice::<Cache>(&std::fs::read(&cache).unwrap()).unwrap();
+        }
+    }
 
     #[tokio::test]
     async fn hashes_are_cached_until_the_file_changes() {

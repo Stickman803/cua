@@ -19,6 +19,9 @@ use serde::{Deserialize, Serialize};
 use crate::hash::Stamp;
 use crate::{Error, FileEntry, FileSpec, Manifest, Result, placeholder, valid_sha};
 
+/// The directory of the files that are in none of a manifest's own.
+pub(crate) const TOP_DIR: &str = "files";
+
 /// Where an exported manifest's file is on this host.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Exported {
@@ -54,9 +57,9 @@ fn private_dir(p: &Path) -> std::io::Result<()> {
 }
 
 /// Writes `bytes` to `path` (owner-only), atomically.
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension(format!("tmp-{:08x}", rand::random::<u32>()));
-    {
+    let written = (|| {
         use std::io::Write as _;
         let mut o = std::fs::OpenOptions::new();
         o.write(true).create_new(true);
@@ -68,11 +71,26 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         let mut f = o.open(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, path)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
-    std::fs::rename(&tmp, path)
+    written
 }
 
-fn valid_name(name: &str) -> Result<()> {
+/// Opens (making it) `path`, to be locked against other processes. The lock
+/// ends with the file, however its process ends.
+pub(crate) fn lock_file(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+}
+
+pub(crate) fn valid_name(name: &str) -> Result<()> {
     if name.is_empty()
         || name.len() > 63
         || !name
@@ -177,46 +195,26 @@ impl Store {
     /// time, owner-only).
     pub fn grant_key(&self) -> Result<Vec<u8>> {
         let p = self.root.join("grant.key");
-        if let Ok(k) = std::fs::read(&p)
-            && k.len() == 32
-        {
+        // A file of another length is what a crash left of a key that was
+        // never used; one that cannot be read may be a good key.
+        let read = || match std::fs::read(&p) {
+            Ok(k) => Ok((k.len() == 32).then_some(k)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        };
+        if let Some(k) = read()? {
             return Ok(k);
         }
         private_dir(&self.root)?;
-        let k: [u8; 32] = rand::random();
         // Two exports at once: the first key written wins, both read it.
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&p)
-        {
-            Ok(mut f) => {
-                use std::io::Write as _;
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt as _;
-                    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600))?;
-                }
-                f.write_all(&k)?;
-                f.sync_all()?;
-                Ok(k.to_vec())
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                for _ in 0..50 {
-                    if let Ok(k) = std::fs::read(&p)
-                        && k.len() == 32
-                    {
-                        return Ok(k);
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
-                Err(Error::Invalid(format!(
-                    "{} is not a grant key",
-                    p.display()
-                )))
-            }
-            Err(e) => Err(e.into()),
+        let one = lock_file(&self.root.join("grant.key.lock"))?;
+        one.lock()?;
+        if let Some(k) = read()? {
+            return Ok(k);
         }
+        let k: [u8; 32] = rand::random();
+        write_private(&p, &k)?;
+        Ok(k.to_vec())
     }
 
     /// Saves `m` (owner-only: it holds the guest token).
@@ -360,8 +358,7 @@ impl Store {
             private_dir(&p)?;
             out.insert(d.clone(), p);
         }
-        let top = dest.join("files");
-        private_dir(&top)?;
+        private_dir(&dest.join(TOP_DIR))?;
         for f in &m.files {
             if !self.has_blob(&f.sha256, f.size) {
                 return Err(Error::NotFound(format!(
@@ -369,11 +366,7 @@ impl Store {
                     f.id, f.name, m.name
                 )));
             }
-            let p = match &f.dir {
-                Some(d) => dest.join(d).join(&f.name),
-                // Files outside a directory may share a name (disk layers).
-                None => top.join(format!("{}-{}", f.id, f.name)),
-            };
+            let p = dest.join(f.place());
             let blob = self.blob_path(&f.sha256);
             let _ = std::fs::remove_file(&p);
             if f.qcow2_backing.is_some() || std::fs::hard_link(&blob, &p).is_err() {
@@ -559,6 +552,25 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(s.blob_path(&sha), b"bad!").unwrap();
         assert!(!s.has_blob(&sha, 4));
+    }
+
+    /// A crash between making the key file and writing it left it short, and
+    /// no snapshot could be exported or served ever again.
+    #[test]
+    fn a_grant_key_cut_short_is_made_again() {
+        for left in [&b""[..], &b"half a key"[..]] {
+            let dir = tempfile::tempdir().unwrap();
+            let s = Store::at(dir.path());
+            std::fs::write(dir.path().join("grant.key"), left).unwrap();
+            let k = s.grant_key().unwrap();
+            assert_eq!(k.len(), 32);
+            assert_eq!(s.grant_key().unwrap(), k);
+        }
+        // Not a file that can be read: an error, never a new key over it.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("grant.key")).unwrap();
+        assert!(Store::at(dir.path()).grant_key().is_err());
+        assert!(dir.path().join("grant.key").is_dir());
     }
 
     #[test]
