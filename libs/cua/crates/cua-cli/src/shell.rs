@@ -84,7 +84,7 @@ pub async fn exec_with(
     out.write_all(&o.stdout).ok();
     std::io::stderr().write_all(&o.stderr).ok();
     if let Some((code, why)) = failure(&o.exit) {
-        eprintln!("cua: {why}");
+        crate::errln!("cua: {why}");
         return Ok(code);
     }
     Ok(exit_code(&o))
@@ -483,7 +483,7 @@ pub async fn interactive(
     drop(raw);
     result?;
     if let Some((code, why)) = failed {
-        eprintln!("cua: {why}");
+        crate::errln!("cua: {why}");
         return Ok(code);
     }
     Ok(code)

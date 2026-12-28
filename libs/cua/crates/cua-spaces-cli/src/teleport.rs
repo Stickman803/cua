@@ -271,7 +271,7 @@ async fn push(
     match (&args.sandbox, &args.url) {
         (Some(name), _) => push_through_keyvault(host, name, &args, json, out).await,
         (None, Some(_)) if args.read_as_caller => {
-            eprintln!("{READ_AS_CALLER_WARNING}");
+            cua_cli::errln!("{READ_AS_CALLER_WARNING}");
             push_direct(cua, host, args, json, out).await
         }
         (None, Some(url)) => {
@@ -417,13 +417,13 @@ async fn push_through_keyvault(
     let (_, selected, withheld) =
         cua_teleport::resolve_selection(&manifest, &selection).map_err(teleport_err)?;
     let paths: Vec<String> = selected.iter().map(|i| i.rel_path.clone()).collect();
-    eprintln!(
+    cua_cli::errln!(
         "teleporting {} to {sandbox}: {}",
         manifest.app_display_name,
         paths.join(", ")
     );
     if !withheld.is_empty() {
-        eprintln!(
+        cua_cli::errln!(
             "note: not sending {} (not selected); pass --include <item> to add it",
             withheld
                 .iter()
@@ -526,7 +526,7 @@ async fn push_direct(
     // the default selection left behind.
     let approval = Arc::new(|r: &ApprovalRequest<'_>| {
         let names: Vec<&str> = r.selected.iter().map(|i| i.rel_path.as_str()).collect();
-        eprintln!(
+        cua_cli::errln!(
             "teleporting {} to {}: {}",
             r.manifest.app_display_name,
             r.destination,
@@ -540,7 +540,7 @@ async fn push_direct(
             .map(|i| i.rel_path.as_str())
             .collect();
         if !left.is_empty() {
-            eprintln!(
+            cua_cli::errln!(
                 "note: not sending {} (not selected); pass --include <item> to add it",
                 left.join(", ")
             );

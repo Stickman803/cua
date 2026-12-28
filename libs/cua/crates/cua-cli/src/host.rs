@@ -1075,7 +1075,7 @@ impl cua_spaces::share::ShareConsent for TerminalConsent {
         if !std::io::stdin().is_terminal() {
             return Err("no terminal to confirm on; pass --yes".into());
         }
-        eprint!("{reason}? [y/N] ");
+        eprint!("{}? [y/N] ", crate::util::printable(reason));
         let mut answer = String::new();
         std::io::stdin()
             .lock()
@@ -1376,7 +1376,7 @@ pub async fn run_spaces_sdk(
         } => {
             let who = team_who(&who).await?;
             if who.starts_with("team:") && !json {
-                eprintln!(
+                crate::errln!(
                     "Adding {space} to the team… (right after a Teams checkout this can take up to a minute while the plan is set up)"
                 );
             }
@@ -1906,7 +1906,7 @@ pub async fn run_spaces_sdk(
                     // Ctrl-C: stop every create and remove what it made.
                     many.stop();
                     crate::util::clear_program_status();
-                    eprintln!("\nCancelling...");
+                    crate::errln!("\nCancelling...");
                     let mut messages = Vec::new();
                     for n in 1..=count {
                         let o = spaces.cancel_create(format!("cli:{run}:{n}")).await?;
@@ -1962,7 +1962,7 @@ pub async fn run_spaces_sdk(
                             program_status(ProgramState::Error, None, &e.to_string());
                         }
                         if !json {
-                            eprintln!("cua: {e}");
+                            crate::errln!("cua: {e}");
                         }
                         // `code` is the SDK error's name (`HostCapacity`),
                         // for a script that branches on it.
@@ -2124,10 +2124,10 @@ async fn sign_in_for_setup(flow: cua_auth::Flow, setup: bool) -> cua_host::Resul
     let unauth = |e: cua_auth::Error| cua_host::Error::Unauthenticated(e.to_string());
     let mut pending = auth::session().begin_login(flow).await.map_err(unauth)?;
     pending.return_to = Some(cua_auth::ReturnTo::Terminal);
-    eprintln!("Sign in to cua.ai to register this computer (the session is not stored here):");
-    eprintln!("  {}", pending.url);
+    crate::errln!("Sign in to cua.ai to register this computer (the session is not stored here):");
+    crate::errln!("  {}", pending.url);
     if let Some(code) = &pending.user_code {
-        eprintln!("Enter this code if prompted: {code}");
+        crate::errln!("Enter this code if prompted: {code}");
     }
     let creds = pending.complete().await.map_err(unauth)?;
     Ok(creds.access_token)
@@ -3187,7 +3187,7 @@ pub async fn run_host_to(
                      (cua config set runtime.linux_memory_gib N to change it)."
                 ));
                 if json {
-                    eprintln!("{note}");
+                    crate::errln!("{note}");
                 } else {
                     line(out, note);
                 }
@@ -3203,13 +3203,13 @@ pub async fn run_host_to(
             {
                 let l = format!("Local Network: {}", hint.instructions);
                 if json {
-                    eprintln!("{l}");
+                    crate::errln!("{l}");
                 } else {
                     line(out, l);
                 }
             }
             if allow_any_address && s.provide_spaces {
-                eprintln!(
+                crate::errln!(
                     "warning: --allow-any-address: host calls are accepted from any address; {}.",
                     cua_host::direct::PLAINTEXT_WARNING
                 );
@@ -3231,7 +3231,7 @@ pub async fn run_host_to(
                 ];
                 for l in lines {
                     if json {
-                        eprintln!("{l}");
+                        crate::errln!("{l}");
                     } else {
                         line(out, l);
                     }
@@ -3536,7 +3536,7 @@ async fn setup_unchanged(
             ),
         ),
         Ok(_) => {}
-        Err(e) => eprintln!("warning: could not move the host service to its own name: {e}"),
+        Err(e) => crate::errln!("warning: could not move the host service to its own name: {e}"),
     }
     let started = !state.is_up(want);
     let state = if started {
@@ -3605,16 +3605,16 @@ where
     let cua = match open().await {
         Ok(cua) => cua,
         Err(e) => {
-            eprintln!("Could not turn off the Spaces this computer provides: {e}");
+            crate::errln!("Could not turn off the Spaces this computer provides: {e}");
             return;
         }
     };
     for space in provided {
         let id = space.local_space;
         match tokio::time::timeout(UNINSTALL_STOP_WAIT, cua.spaces().stop(id.clone())).await {
-            Ok(Ok(_)) => eprintln!("Turned off {id}."),
-            Ok(Err(e)) => eprintln!("Could not turn off {id}: {e}"),
-            Err(_) => eprintln!("Timed out turning off {id}."),
+            Ok(Ok(_)) => crate::errln!("Turned off {id}."),
+            Ok(Err(e)) => crate::errln!("Could not turn off {id}: {e}"),
+            Err(_) => crate::errln!("Timed out turning off {id}."),
         }
     }
 }
@@ -3730,7 +3730,7 @@ async fn pair_codes(
                 )));
             }
             if !org.has("team_machines") {
-                eprintln!(
+                crate::errln!(
                     "Note: {} has no team computers on its plan yet (buy Teams at app.cua.ai); a plan bought a moment ago is waited for.",
                     org.label()
                 );
@@ -3855,7 +3855,7 @@ async fn pair_codes(
             std::time::Duration::from_secs(3),
             |_| {
                 if !said && !json {
-                    eprintln!(
+                    crate::errln!(
                         "{} (the team's plan is on its way)",
                         cua_host::spaces_api::FINISHING_SETUP
                     );
@@ -7758,7 +7758,7 @@ pub async fn run_service(
                 .await?
                 .service_logs(name, Some(tail))
                 .await?;
-            let _ = out.write_all(text.as_bytes());
+            crate::util::write_log(out, text.as_bytes());
         }
         ServiceCmd::Start { space, name } => {
             one(spaces.space(space).await?.start_service(name).await?, out);

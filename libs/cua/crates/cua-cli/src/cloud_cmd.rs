@@ -97,13 +97,24 @@ pub struct TargetArgs {
 }
 
 impl TargetArgs {
-    fn target(&self) -> CloudTarget {
-        let token = self
-            .token_stdin
-            .then(|| std::io::read_to_string(std::io::stdin()).unwrap_or_default())
-            .map(|t| t.trim().to_string())
-            .filter(|t| !t.is_empty());
-        CloudTarget {
+    fn target(&self) -> Result<CloudTarget, CuaError> {
+        self.target_with(std::io::stdin())
+    }
+
+    /// A token asked for on `stdin` that cannot be read, or is not there, is
+    /// an error: the cloud's own sign-in is not a stand-in for it.
+    fn target_with(&self, stdin: impl std::io::Read) -> Result<CloudTarget, CuaError> {
+        let token = if self.token_stdin {
+            let t = crate::util::read_text(stdin, crate::util::MAX_SECRET_INPUT)?;
+            let t = t.trim();
+            if t.is_empty() {
+                return Err(CuaError::InvalidArgument("no token on stdin".into()));
+            }
+            Some(t.to_string())
+        } else {
+            None
+        };
+        Ok(CloudTarget {
             token,
             provider: self.provider.trim().to_ascii_lowercase(),
             profile: self.profile.clone(),
@@ -111,7 +122,7 @@ impl TargetArgs {
             zone: self.zone.clone(),
             project: self.project.clone(),
             environment: self.environment.clone(),
-        }
+        })
     }
 }
 
@@ -589,7 +600,7 @@ pub async fn run(
             resource_group,
             check,
         } => {
-            let t = target.target();
+            let t = target.target()?;
             let options = cua_sdk::CloudConnectOptions {
                 auth: if oidc {
                     Some("oidc".to_string())
@@ -652,7 +663,7 @@ pub async fn run(
             return Ok(code);
         }
         CloudCmd::Test { target } => {
-            let r = spaces.cloud_test(target.target()).await?;
+            let r = spaces.cloud_test(target.target()?).await?;
             if json {
                 json_line(
                     out,
@@ -1513,6 +1524,19 @@ mod tests {
     use super::*;
     use clap::Parser;
 
+    /// `--token-stdin` that cannot be read never turns into "no token", which
+    /// would use the cloud's own sign-in instead.
+    #[test]
+    fn a_token_that_cannot_be_read_is_an_error() {
+        let CloudCmd::Test { target } = parse(&["test", "modal", "--token-stdin"]) else {
+            panic!("not a test");
+        };
+        let read = |b: &[u8]| target.target_with(b).map(|t| t.token);
+        assert_eq!(read(b" tok\n").unwrap().as_deref(), Some("tok"));
+        assert!(read(b"\xff\xfe").is_err());
+        assert!(read(&vec![b'a'; 1 << 20]).is_err());
+    }
+
     #[derive(Parser)]
     struct T {
         #[command(subcommand)]
@@ -1788,7 +1812,7 @@ mod tests {
                 ttl_hours,
                 ..
             } => {
-                assert_eq!(target.target().provider, "aws");
+                assert_eq!(target.target().unwrap().provider, "aws");
                 assert_eq!(target.region.as_deref(), Some("us-west-2"));
                 assert!(make_default);
                 assert_eq!(ttl_hours, None);
@@ -1890,13 +1914,13 @@ mod tests {
         match parse(&["connect", "hetzner"]) {
             CloudCmd::Connect { target, .. } => {
                 assert!(!target.token_stdin);
-                assert_eq!(target.target().token, None);
+                assert_eq!(target.target().unwrap().token, None);
             }
             other => panic!("{other:?}"),
         }
         assert!(matches!(
             parse(&["test", "MODAL", "--environment", "e"]),
-            CloudCmd::Test { target } if target.target().provider == "modal"
+            CloudCmd::Test { target } if target.target().unwrap().provider == "modal"
         ));
     }
 
