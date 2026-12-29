@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.46.26](https://github.com/trycua/cua/compare/cua-spaces-v0.46.25...cua-spaces-v0.46.26) (2026-12-29)
+
+
+### Bug Fixes
+
+* **agents:** harden agent runs, setup, chat listing and push delivery ([#11050](https://github.com/trycua/cua/issues/11050)) ([4052f3a](https://github.com/trycua/cua/commit/4052f3a73a397e81c07b0f36aadf261be2b5e053))
+* **cua-cli,cua-compat:** stop two tests that failed now and then on busy Linux runners ([#11060](https://github.com/trycua/cua/issues/11060)) ([f5c2f55](https://github.com/trycua/cua/commit/f5c2f559919075d0648fd3fb87a5bcfc1a0dacfc))
+* **cua-keyvault,cua-auth:** keep saved files, device keys, sign-outs and long lists intact ([#11043](https://github.com/trycua/cua/issues/11043)) ([6075152](https://github.com/trycua/cua/commit/607515289b7374cc432fab2a3d692288521ffc49))
+* **cua-mesh,cua-share,cua-daemon-core:** end stale shares and access, bound what peers and agents can hold ([#11048](https://github.com/trycua/cua/issues/11048)) ([aa4c7b7](https://github.com/trycua/cua/commit/aa4c7b737b7b4efc3bbd795c0de0b17c14b161c1))
+* **cua-spacesd-server,cua-spaces:** free ended teleport uploads at once and never hold up the Space list for team names ([#11045](https://github.com/trycua/cua/issues/11045)) ([33b721e](https://github.com/trycua/cua/commit/33b721e14291e00ce4483a14787371b797219205))
+* **cua:** harden the media transport, client and viewer ([#11052](https://github.com/trycua/cua/issues/11052)) ([50d62c5](https://github.com/trycua/cua/commit/50d62c58721c9770e29e1be6f5b90f9d020380ea))
+* harden cua-volume, cua-teleport and cua-byoc against data loss, leaks and orphans ([#11049](https://github.com/trycua/cua/issues/11049)) ([2f8b6a2](https://github.com/trycua/cua/commit/2f8b6a2dbfaa141a941a51bdff6ee31629f6a4c7))
+* **transcript:** make the Rust and Swift renderers follow the terminal in five cases ([#11044](https://github.com/trycua/cua/issues/11044)) ([58d79cd](https://github.com/trycua/cua/commit/58d79cde49e2363694ddcbc084b55c662ebb3c45))
+
 ## [0.46.25](https://github.com/trycua/cua/compare/cua-spaces-v0.46.24...cua-spaces-v0.46.25) (2026-12-29)
 
 
